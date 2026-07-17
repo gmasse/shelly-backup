@@ -1,0 +1,19 @@
+# Device inventory -- may hold plaintext device passwords.
+devices.yaml
+
+# Backup output: device config, KVS, and script source.
+backups/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+
+# Tooling caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/

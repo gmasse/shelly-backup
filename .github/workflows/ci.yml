@@ -1,0 +1,29 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+      # Pinned exactly: astral-sh/setup-uv publishes no floating `v8` tag.
+      - uses: astral-sh/setup-uv@v8.3.2
+        with:
+          enable-cache: true
+      # --locked fails if uv.lock is stale rather than silently re-resolving.
+      - run: uv sync --locked --extra dev --python ${{ matrix.python-version }}
+      - run: uv run pytest -v
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v8.3.2
+        with:
+          enable-cache: true
+      - run: uv sync --locked --extra dev --python 3.14
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run mypy

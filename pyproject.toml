@@ -1,0 +1,63 @@
+[project]
+name = "shelly-backup"
+version = "0.1.0"
+description = "Verified local backup & restore for Shelly Gen2+ devices, scripts included"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Germain Masse" }]
+keywords = ["shelly", "gen2", "gen3", "backup", "restore", "home-automation", "rpc"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: End Users/Desktop",
+    "Intended Audience :: System Administrators",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Home Automation",
+    "Topic :: System :: Archiving :: Backup",
+    "Typing :: Typed",
+]
+dependencies = ["requests>=2.28", "PyYAML>=6.0"]
+
+[project.urls]
+Homepage = "https://github.com/gmasse/shelly-backup"
+Repository = "https://github.com/gmasse/shelly-backup"
+Issues = "https://github.com/gmasse/shelly-backup/issues"
+
+[project.optional-dependencies]
+dev = ["pytest>=7.0", "ruff>=0.6", "mypy>=1.11", "types-requests", "types-PyYAML"]
+
+[project.scripts]
+shelly-backup = "shelly_backup.cli:main"
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+shelly_backup = ["py.typed"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "tests"]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "C4", "RUF"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+files = ["src", "tests"]

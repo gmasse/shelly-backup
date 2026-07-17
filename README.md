@@ -66,6 +66,33 @@ shelly-backup restore backups/kitchen --host 192.168.1.50        # dry run
 shelly-backup restore backups/kitchen --host 192.168.1.50 --yes  # apply
 ```
 
+### Passwords
+
+If you enabled device auth, `-p` asks for the password once and uses it for every
+device that needs one (the username is always `admin`):
+
+```bash
+shelly-backup backup -p                                   # asks once, echoes nothing
+pass show shelly | shelly-backup backup -p                # reads one line from the pipe
+SHELLY_PASSWORD=... shelly-backup backup                  # for cron
+shelly-backup restore backups/kitchen --host 192.168.1.50 -p
+```
+
+Where a password comes from, highest first:
+
+| Source | Applies to |
+|---|---|
+| `password:` in `devices.yaml` | that device only — a per-device override |
+| `-p` / `--ask-password` | every device without one in the inventory |
+| `SHELLY_PASSWORD` | same, without asking — the non-interactive path |
+
+Without `-p`, a device that turns out to need a password is asked about only if
+you are at a terminal. Under cron there is nobody to ask, so it fails with a
+non-zero exit code and a message rather than blocking the backup forever. There
+is deliberately no flag that takes a password as a value: that would put it in
+your shell history and in `ps` output for every user on the machine. Passwords
+are never echoed, logged, or written to a backup.
+
 ## What a backup looks like
 
 Git-friendly by design — scripts are real `.js` files, so `git diff` shows what

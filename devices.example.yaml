@@ -1,12 +1,17 @@
 # Copy to devices.yaml and edit. devices.yaml is gitignored -- it may hold passwords.
+#
+# Passwords do not have to live here at all: `shelly-backup backup -p` asks once
+# and uses the answer for every device below that has no password of its own, and
+# SHELLY_PASSWORD does the same without asking, for cron.
 devices:
   - name: kitchen-pro1pm
     host: 192.168.1.50
-    # password: only if you enabled device auth (username is always "admin")
+    # No password: an open device, or one covered by -p / SHELLY_PASSWORD.
+    # Device auth is always username "admin".
 
   - name: garage-pro2pm
     host: 192.168.1.51
-    password: "s3cret"
+    password: "s3cret"  # this device's own password; wins over -p / SHELLY_PASSWORD
 
   - name: lamp-mini1pm
     host: 192.168.1.52

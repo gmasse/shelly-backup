@@ -71,6 +71,15 @@ client is expected. It chunks at `MAX_FRAME = 1024`, rejects oversized `PutCode`
 and advertises `Shelly.ListMethods` the way real firmware does — keep it faithful
 to the device, not convenient for the test.
 
+`FakeShelly` has no password and must not grow one: auth is a property of the
+transport, and the fake sits *below* it — `call()` has no credential channel, and
+a device does not check credentials inside RPC dispatch. `rpc.py` raises
+`RpcAuthError` on a 401 before any method reaches the firmware. CLI tests that
+need a 401 wrap `FakeShelly` in a stub client injected over `cli.RpcClient`
+(`tests/test_cli.py::stub_client_class`); the transport's own 401 edge is pinned
+in `tests/test_rpc.py`. `SHELLY_PASSWORD` is deleted by an autouse fixture, so a
+developer who exports it still gets CI's results.
+
 ## Secrets
 
 `devices.yaml` holds device passwords in plaintext and is gitignored — never
@@ -79,6 +88,25 @@ Device auth is HTTP digest with the username hardcoded to `admin`.
 
 Backups never contain passwords: the device API redacts the Wi-Fi and auth
 passwords, so they cannot be captured or restored. Don't add code that claims to.
+
+Where a device password comes from, highest first: `password:` in `devices.yaml`
+(that device only) → `-p`/`--ask-password` → `SHELLY_PASSWORD` → none. The last
+two are one slot, the *shared* password, and fill only the devices the inventory
+names none for.
+
+- **Never add a flag that takes a password as a value.** It lands in shell history
+  and in `ps` output for every user on the box. `restore --password` was removed
+  for exactly this and `-p` is a bare flag for exactly this. This is why
+  `read_password()` exists; it is the only place a password is read.
+- A prompt happens only when `sys.stdin.isatty()`. Under cron there is nobody to
+  ask, so the device fails with a non-zero exit code — it must never block.
+  `getpass()` reads `/dev/tty`, not stdin, so the `isatty()` branch is what makes
+  a piped password work at all; it is load-bearing, not a nicety.
+- A device the inventory names a password for never triggers a prompt: a 401 there
+  means the file is wrong. Prompting would cache one device's password as the
+  shared one for every other device.
+- No error message may interpolate a password. `auth_hint()` is the vocabulary for
+  auth failures, and like every user-facing message it may only name real flags.
 
 ## Restore safety
 

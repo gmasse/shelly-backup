@@ -12,7 +12,7 @@ jobs:
     permissions:
       id-token: write # OIDC token for PyPI Trusted Publishing; no API token stored.
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v8.3.2
       - run: uv build
       - run: uv publish --trusted-publishing always

@@ -16,10 +16,42 @@ from .rpc import RpcClient, RpcError
 
 
 def load_inventory(path: Path) -> list[dict[str, Any]]:
-    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    """Read the device inventory, or exit with a message the user can act on.
+
+    Every failure here is someone's first five minutes with the tool, so none of
+    them may surface as a traceback.
+    """
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        raise SystemExit(
+            f"no inventory found at {path}\n"
+            f"Create it (see devices.example.yaml) or pass --inventory PATH:\n"
+            f"  devices:\n"
+            f"    - name: kitchen\n"
+            f"      host: 192.168.1.50"
+        ) from None
+    except OSError as exc:
+        raise SystemExit(f"cannot read {path}: {exc}") from None
+
+    try:
+        data = yaml.safe_load(text) or {}
+    except yaml.YAMLError as exc:
+        raise SystemExit(f"{path} is not valid YAML: {exc}") from None
+
+    if not isinstance(data, dict):
+        raise SystemExit(f"{path}: expected a mapping with a 'devices:' key")
+
     devices: list[dict[str, Any]] = data.get("devices", [])
     if not devices:
         raise SystemExit(f"no devices defined in {path}")
+
+    for i, dev in enumerate(devices, start=1):
+        if not isinstance(dev, dict):
+            raise SystemExit(f"{path}: device #{i} must be a mapping")
+        missing = [key for key in ("name", "host") if key not in dev]
+        if missing:
+            raise SystemExit(f"{path}: device #{i} is missing {' and '.join(missing)}")
     return devices
 
 

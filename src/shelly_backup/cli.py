@@ -6,6 +6,7 @@ import argparse
 import getpass
 import os
 import sys
+import textwrap
 from pathlib import Path
 from typing import Any
 
@@ -255,15 +256,59 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="shelly-backup",
         description="Verified local backup & restore for Shelly Gen2+ devices, scripts included.",
-        epilog=DISCLAIMER,
+        epilog=(
+            "examples:\n"
+            "  shelly-backup backup                       back up every device in devices.yaml\n"
+            "  shelly-backup backup -p                    prompt once for a shared password\n"
+            "  shelly-backup verify                       re-check every backup under backups/\n"
+            "  shelly-backup restore backups/kitchen --host 192.168.1.50        preview\n"
+            "  shelly-backup restore backups/kitchen --host 192.168.1.50 --yes  apply\n"
+            "\n"
+            "environment:\n"
+            f"  {ENV_VAR}    device password used when -p is not given (for cron)\n"
+            "\n"
+            # Hard-wrapped because RawDescriptionHelpFormatter won't reflow it.
+            f"{textwrap.fill(DISCLAIMER, width=78)}"
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
-    sub = p.add_subparsers(dest="command", required=True)
+    sub = p.add_subparsers(dest="command", metavar="{backup,verify,restore}", required=True)
 
-    b = sub.add_parser("backup", help="back up every device in the inventory")
-    b.add_argument("-i", "--inventory", default="devices.yaml")
-    b.add_argument("-o", "--outdir", default="backups")
-    b.add_argument("--timeout", type=float, default=10.0)
+    b = sub.add_parser(
+        "backup",
+        help="back up every device in the inventory",
+        description="Back up every device in the inventory to a git-friendly folder per device. "
+        "Read-only on the device.",
+        epilog=(
+            "examples:\n"
+            "  shelly-backup backup                        back up devices.yaml to backups/\n"
+            "  shelly-backup backup -i home.yaml -o bk     choose the inventory and output dir\n"
+            "  pass show shelly | shelly-backup backup -p  hand the password over on a pipe\n"
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    b.add_argument(
+        "-i",
+        "--inventory",
+        default="devices.yaml",
+        metavar="FILE",
+        help="device inventory YAML (default: %(default)s)",
+    )
+    b.add_argument(
+        "-o",
+        "--outdir",
+        default="backups",
+        metavar="DIR",
+        help="directory the per-device backup folders are written to (default: %(default)s)",
+    )
+    b.add_argument(
+        "--timeout",
+        type=float,
+        default=10.0,
+        metavar="SECONDS",
+        help="per-request RPC timeout (default: %(default)s)",
+    )
     b.add_argument(
         "-p",
         "--ask-password",
@@ -274,13 +319,36 @@ def build_parser() -> argparse.ArgumentParser:
     )
     b.set_defaults(func=cmd_backup)
 
-    v = sub.add_parser("verify", help="check backups on disk against their checksums")
-    v.add_argument("backup_dir", nargs="?", default="backups")
+    v = sub.add_parser(
+        "verify",
+        help="check backups on disk against their checksums",
+        description="Re-checksum every backup found under a directory. No device is contacted.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    v.add_argument(
+        "backup_dir",
+        nargs="?",
+        default="backups",
+        metavar="DIR",
+        help="directory holding the per-device backup folders (default: %(default)s)",
+    )
     v.set_defaults(func=cmd_verify)
 
-    r = sub.add_parser("restore", help="restore one device from a backup directory")
-    r.add_argument("device_dir", help="e.g. backups/kitchen")
-    r.add_argument("--host", required=True, help="target device IP")
+    r = sub.add_parser(
+        "restore",
+        help="restore one device from a backup directory",
+        description="Restore one device from a backup folder. A dry run unless --yes is given.",
+        epilog=(
+            "examples:\n"
+            "  shelly-backup restore backups/kitchen --host 192.168.1.50        preview\n"
+            "  shelly-backup restore backups/kitchen --host 192.168.1.50 --yes  apply\n"
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    r.add_argument(
+        "device_dir", metavar="DIR", help="backup folder to restore, e.g. backups/kitchen"
+    )
+    r.add_argument("--host", required=True, metavar="IP", help="target device IP or hostname")
     r.add_argument(
         "-p",
         "--ask-password",
@@ -288,19 +356,29 @@ def build_parser() -> argparse.ArgumentParser:
         help="ask for the device password (reads one line from stdin if it is a pipe). "
         f"Without this flag, {ENV_VAR} is used if set.",
     )
-    r.add_argument("--yes", action="store_true", help="actually apply (default: dry run)")
+    r.add_argument(
+        "--yes", action="store_true", help="actually apply the changes (default: dry run)"
+    )
     r.add_argument(
         "--include-network",
         action="store_true",
-        help="also restore wifi/eth/cloud/mqtt (can lock you out)",
+        help="also restore wifi/eth/cloud/mqtt config (can lock you out)",
     )
     r.add_argument(
         "--prune-scripts",
         action="store_true",
         help="delete scripts on the device that aren't in the backup",
     )
-    r.add_argument("--skip-config", action="store_true", help="restore scripts/KVS only")
-    r.add_argument("--timeout", type=float, default=10.0)
+    r.add_argument(
+        "--skip-config", action="store_true", help="restore scripts and KVS only, not config"
+    )
+    r.add_argument(
+        "--timeout",
+        type=float,
+        default=10.0,
+        metavar="SECONDS",
+        help="per-request RPC timeout (default: %(default)s)",
+    )
     r.set_defaults(func=cmd_restore)
 
     return p

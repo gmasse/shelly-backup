@@ -5,7 +5,7 @@ Robotics EOOD. "Shelly" is their trademark, used here only to say what these
 tools talk to.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 DISCLAIMER = (
     "Unofficial project. Not affiliated with, endorsed by, or supported by "

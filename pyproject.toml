@@ -1,6 +1,6 @@
 [project]
 name = "shelly-backup"
-version = "0.1.0"
+version = "0.2.0"
 description = "Verified local backup & restore for Shelly Gen2+ devices, scripts included"
 readme = "README.md"
 requires-python = ">=3.11"

@@ -21,6 +21,14 @@ class RpcError(RuntimeError):
         super().__init__(f"RPC {method} failed: {detail}")
 
 
+class RpcAuthError(RpcError):
+    """The device rejected our credentials (HTTP 401).
+
+    A subclass rather than a status field on RpcError: the CLI's password retry
+    keys off the type, and every existing `except RpcError` still catches it.
+    """
+
+
 class SupportsCall(Protocol):
     """Anything that can answer a Shelly JSON-RPC call.
 
@@ -67,7 +75,7 @@ class RpcClient:
             raise RpcError(method, exc) from exc
 
         if resp.status_code == 401:
-            raise RpcError(method, "authentication required or wrong password")
+            raise RpcAuthError(method, "authentication required or wrong password")
         try:
             resp.raise_for_status()
         except requests.HTTPError as exc:

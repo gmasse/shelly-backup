@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import getpass
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -12,7 +14,11 @@ import yaml
 from . import DISCLAIMER, __version__
 from .backup import backup_device, verify
 from .restore import restore_device
-from .rpc import RpcClient, RpcError
+from .rpc import RpcAuthError, RpcClient, RpcError
+
+# Read by both subcommands. The non-interactive way in: cron has no terminal to
+# prompt at, and a password on the command line lands in `ps` and shell history.
+ENV_VAR = "SHELLY_PASSWORD"
 
 
 def load_inventory(path: Path) -> list[dict[str, Any]]:
@@ -55,20 +61,117 @@ def load_inventory(path: Path) -> list[dict[str, Any]]:
     return devices
 
 
-def client_for(dev: dict[str, Any], timeout: float) -> RpcClient:
-    return RpcClient(host=dev["host"], password=dev.get("password", ""), timeout=timeout)
+def read_password(prompt: str) -> str:
+    """Read a password without echoing it.
+
+    getpass() reads /dev/tty rather than stdin, so on a terminal it would ignore
+    a piped password and prompt for one anyway. Branching on isatty() ourselves
+    is what makes a pipe a usable way to hand over a secret.
+    """
+    if sys.stdin.isatty():
+        return getpass.getpass(prompt)
+    # First line only: `pass show foo` prints the password, then its metadata.
+    # rstrip("\r\n") rather than strip(): a trailing space is a legal password
+    # character, and eating it would surface as a 401 nobody can diagnose.
+    return sys.stdin.readline().rstrip("\r\n")
+
+
+class SharedPassword:
+    """The password for the devices devices.yaml doesn't name one for.
+
+    An object rather than a value because a run asks at most once however many
+    devices need it: the answer -- including the user declining to give one --
+    has to outlive the device that provoked the question, and that device may
+    itself go on to fail.
+    """
+
+    def __init__(self, ask: bool, env: str | None = None) -> None:
+        # None means unsettled: nobody has been asked yet. "" means settled and
+        # empty -- asked and declined -- which must not turn into a second ask.
+        self._value: str | None = None
+        if ask:
+            self._value = read_password("Device password: ")
+            if not self._value:
+                raise SystemExit(
+                    f"-p: no password given.\nSet {ENV_VAR} to supply one non-interactively."
+                )
+        elif env:
+            self._value = env
+
+    @property
+    def known(self) -> bool:
+        """True once we hold a password worth trying."""
+        return bool(self._value)
+
+    def first_try(self, device_password: str | None) -> str:
+        """What to try for a device. The inventory wins; this fills the gaps."""
+        return device_password or self._value or ""
+
+    def ask(self, host: str) -> str | None:
+        """Prompt, at most once per run. None: must not ask, or already have."""
+        if self._value is not None or not sys.stdin.isatty():
+            return None
+        self._value = read_password(f"Password for admin@{host}: ")
+        return self._value or None
+
+
+def auth_hint(
+    shared: SharedPassword, device_password: str | None = None, inventory: str = ""
+) -> str:
+    """Say how to supply the password, naming only flags build_parser() defines."""
+    if device_password:
+        return f"the password for this device in {inventory} is wrong"
+    if shared.known:
+        return "the password supplied is wrong"
+    return f"supply the device password with -p, or set {ENV_VAR}"
+
+
+def connect(
+    host: str, device_password: str | None, shared: SharedPassword, timeout: float
+) -> RpcClient:
+    """Open a connection whose password is proven to work before anything writes.
+
+    The probe costs one GetDeviceInfo per device and buys the thing worth having:
+    auth is settled before restore_device starts applying config. A 401 raised
+    once that is under way gets recorded as a failed action by restore_scripts
+    rather than raised, so a retry wrapped around the restore would never fire.
+    """
+    client = RpcClient(host=host, password=shared.first_try(device_password), timeout=timeout)
+    try:
+        client.call("Shelly.GetDeviceInfo")
+    except RpcAuthError:
+        # A password in devices.yaml is an answer already: a 401 there means the
+        # file is wrong. Prompting would paper over that -- and would cache one
+        # device's password as the shared one for every other device.
+        if device_password:
+            raise
+        retry = shared.ask(host)
+        if retry is None:
+            raise
+        client = RpcClient(host=host, password=retry, timeout=timeout)
+        client.call("Shelly.GetDeviceInfo")  # a second 401 is final
+    return client
 
 
 def cmd_backup(args: argparse.Namespace) -> int:
     devices = load_inventory(Path(args.inventory))
+    # After load_inventory, so a missing devices.yaml fails before any prompt.
+    shared = SharedPassword(args.ask_password, os.environ.get(ENV_VAR))
     outdir = Path(args.outdir)
     failures = 0
 
     for dev in devices:
         name = dev["name"]
+        password = dev.get("password")
         print(f"\n{name} ({dev['host']})")
         try:
-            manifest = backup_device(client_for(dev, args.timeout), name, outdir)
+            client = connect(dev["host"], password, shared, args.timeout)
+            manifest = backup_device(client, name, outdir)
+        except RpcAuthError:  # before RpcError: it is a subclass
+            hint = auth_hint(shared, password, args.inventory)
+            print(f"  FAILED: authentication failed -- {hint}", file=sys.stderr)
+            failures += 1
+            continue
         except (RpcError, OSError) as exc:
             print(f"  FAILED: {exc}", file=sys.stderr)
             failures += 1
@@ -109,12 +212,16 @@ def cmd_verify(args: argparse.Namespace) -> int:
 
 def cmd_restore(args: argparse.Namespace) -> int:
     device_dir = Path(args.device_dir)
-    client = RpcClient(host=args.host, password=args.password, timeout=args.timeout)
 
     if not args.yes:
         print("DRY RUN -- nothing will be written. Re-run with --yes to apply.\n")
 
+    # After the banner, so a prompt never arrives before the user has been told
+    # whether this run intends to write anything.
+    shared = SharedPassword(args.ask_password, os.environ.get(ENV_VAR))
+
     try:
+        client = connect(args.host, None, shared, args.timeout)
         actions = restore_device(
             client,
             device_dir,
@@ -123,6 +230,9 @@ def cmd_restore(args: argparse.Namespace) -> int:
             prune_scripts=args.prune_scripts,
             skip_config=args.skip_config,
         )
+    except RpcAuthError:  # before RpcError: it is a subclass
+        print(f"ABORTED: authentication failed -- {auth_hint(shared)}", file=sys.stderr)
+        return 1
     except (RpcError, ValueError, FileNotFoundError) as exc:
         print(f"ABORTED: {exc}", file=sys.stderr)
         return 1
@@ -154,6 +264,14 @@ def build_parser() -> argparse.ArgumentParser:
     b.add_argument("-i", "--inventory", default="devices.yaml")
     b.add_argument("-o", "--outdir", default="backups")
     b.add_argument("--timeout", type=float, default=10.0)
+    b.add_argument(
+        "-p",
+        "--ask-password",
+        action="store_true",
+        help="ask for the password shared by devices without one in the inventory "
+        f"(reads one line from stdin if it is a pipe). Without this flag, {ENV_VAR} "
+        "is used if set.",
+    )
     b.set_defaults(func=cmd_backup)
 
     v = sub.add_parser("verify", help="check backups on disk against their checksums")
@@ -163,7 +281,13 @@ def build_parser() -> argparse.ArgumentParser:
     r = sub.add_parser("restore", help="restore one device from a backup directory")
     r.add_argument("device_dir", help="e.g. backups/kitchen")
     r.add_argument("--host", required=True, help="target device IP")
-    r.add_argument("--password", default="")
+    r.add_argument(
+        "-p",
+        "--ask-password",
+        action="store_true",
+        help="ask for the device password (reads one line from stdin if it is a pipe). "
+        f"Without this flag, {ENV_VAR} is used if set.",
+    )
     r.add_argument("--yes", action="store_true", help="actually apply (default: dry run)")
     r.add_argument(
         "--include-network",
